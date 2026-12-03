@@ -1,0 +1,221 @@
+---
+title: "Seed Audio 1.5"
+description: "ByteDance Doubao Seed Audio 1.5 — multimodal full-scene audio generation, natural-language track separation, and 30-language video dubbing via Volcengine Ark native API."
+---
+
+**Seed Audio 1.5** (`doubao-seed-audio-1-5-261128`) is ByteDance's multimodal audio creation model, served through Upmore API using the **Volcengine Ark native wire format** (`POST /api/v3/contents/generations`). Replace only the base URL and API key — all official request and response fields pass through unchanged.
+
+## Key capabilities
+
+- **Text-to-Audio (T2A)** — End-to-end generation of multi-speaker dialogue, sound effects (SFX), room ambience, and background music up to **6 minutes** per call, with 0.1-second timeline control.
+- **Multimodal Reference Audio** — Combine text prompts with up to **6 reference audio clips** (voice cloning or `speaker://<SPEAKER_ID>`), **1 reference image**, or **1 reference video** (plus audio).
+- **Audio Separation** — Split mixed audio into up to **6 independent tracks** (`speaker`, `sfx`, `bgm`, or `composite`) using natural-language instructions.
+- **Video Dubbing** — Translate and dub videos into **30 languages** with original speaker timbre preservation, optional external SRT subtitles, glossaries, dialogue enhancement, and dubbed video output.
+
+<Note>
+  Pure instrumental music generation is not supported: text-to-audio and multimodal reference-to-audio prompts must include spoken dialogue.
+</Note>
+
+## Endpoint
+
+- Native path: `POST https://api.upmore.net/api/v3/contents/generations`
+- Plugin-scoped alias: `POST https://api.upmore.net/doubao/api/v3/contents/generations`
+
+## Quick examples
+
+<CodeGroup>
+
+```bash Text-to-Audio (cURL)
+curl https://api.upmore.net/api/v3/contents/generations \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "doubao-seed-audio-1-5-261128",
+    "content": [
+      {
+        "type": "text",
+        "text": "Warm cinematic piano underscore below voice. Narrator (30s female, warm, gentle pace) says: [0.5s:5.5s] \"Summers felt endless back then, long enough for one afternoon to hold every secret.\""
+      }
+    ],
+    "output_format": "wav",
+    "audio_config": {
+      "sample_rate": 44100,
+      "speech_rate": 0
+    },
+    "include": ["subtitles.srt", "subtitles.jsonl"],
+    "watermark": true
+  }'
+```
+
+```bash Audio Separation (cURL)
+curl https://api.upmore.net/api/v3/contents/generations \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "doubao-seed-audio-1-5-261128",
+    "content": [
+      {
+        "type": "text",
+        "text": "Split into 2 tracks: Track 1 for all spoken vocals, Track 2 for background music and sound effects combined."
+      },
+      {
+        "type": "audio_url",
+        "role": "separate_audio",
+        "audio_url": {
+          "url": "https://example.com/mixed-audio.wav"
+        }
+      }
+    ]
+  }'
+```
+
+```bash Video Dubbing (cURL)
+curl https://api.upmore.net/api/v3/contents/generations \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "doubao-seed-audio-1-5-261128",
+    "content": [
+      {
+        "type": "video_url",
+        "role": "dubbing_video",
+        "video_url": {
+          "url": "https://example.com/source-video.mp4"
+        }
+      }
+    ],
+    "dubbing_config": {
+      "target_language": "en",
+      "dialogue_enhancement": "medium"
+    },
+    "include": ["video_url", "subtitles.srt", "subtitles_source.srt"]
+  }'
+```
+
+```python Python
+import requests
+
+response = requests.post(
+    "https://api.upmore.net/api/v3/contents/generations",
+    headers={
+        "Authorization": "Bearer YOUR_API_KEY",
+        "Content-Type": "application/json",
+    },
+    json={
+        "model": "doubao-seed-audio-1-5-261128",
+        "content": [
+            {
+                "type": "text",
+                "text": "Narrator (mature female, warm, unhurried, close-miked, no BGM) says: \"Welcome to Upmore API.\"",
+            }
+        ],
+        "output_format": "wav",
+        "include": ["subtitles.srt"],
+    },
+    timeout=600,
+)
+response.raise_for_status()
+data = response.json()
+print("Audio URL:", data["content"]["audios"][0]["url"])
+print("Billable duration (ms):", data["usage"]["duration_ms"])
+```
+
+</CodeGroup>
+
+## Task types and billing
+
+Billing is settled strictly on `usage.duration_ms` (raw model output duration, unaffected by `speech_rate`) and automatically classified by `content[].role`:
+
+| Task Type | `content[].role` | Official Reference Rate | Notes |
+|---|---|---|---|
+| **Audio Separation** | `separate_audio` | ¥0.35 / min | Billed per output track (up to 6 tracks); composite tracks count as 1 track |
+| **Text-to-Audio** | `text` only | ¥1.00 / min | Up to 6 minutes per call |
+| **Multimodal Reference (no video)** | `reference_audio` / `reference_image` | ¥1.00 / min | Up to 6 audio clips or 1 image |
+| **Video Dubbing** | `dubbing_video` | ¥4.00 / min | 30 languages; `dialogue_enhancement`, subtitles, and `video_url` are free |
+| **Multimodal Reference (with video)** | `reference_video` (+ optional `reference_audio`) | ¥6.00 / min | Audio-visual aligned dialogue, SFX, and BGM |
+
+<Tip>
+  Generated audio, video, and subtitle URLs remain valid for **24 hours** (up to 100 downloads). Download and persist them promptly. For long video dubbing requests, set your HTTP client timeout to at least **600 seconds**.
+</Tip>
+
+## Volcengine Ark Prompt & Operations Guide
+
+### 1. Multimodal reference audio (voice cloning & video scoring)
+
+Pass one of four reference combinations via `content[].role` (cannot be mixed with `separate_audio` or `dubbing_video`, and images cannot be combined with audio/video):
+- **Audio reference (TA2A)**: Text + up to 6 `reference_audio` clips (HTTP URL, Base64, or preset `speaker://<SPEAKER_ID>`). Bind voices in the prompt with `@音频1`, `@音频2`, etc.
+- **Image reference (TI2A)**: Text + 1 `reference_image`.
+- **Video reference (TV2A / TAV2A)**: Text + 1 `reference_video` (optionally with up to 6 `reference_audio` clips). Add `"video_url"` to `include` to receive the dubbed video directly.
+
+```bash Multimodal Reference Example (cURL)
+curl https://api.upmore.net/api/v3/contents/generations \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "doubao-seed-audio-1-5-261128",
+    "content": [
+      {
+        "type": "text",
+        "text": "Audio drama scene. Narrator (30s male, grounded baritone, @音频1) says calmly: \"The platform was empty in the rain.\" Woman (20s female, soft tone, @音频2) asks quietly: \"Why are you here?\""
+      },
+      {
+        "type": "audio_url",
+        "role": "reference_audio",
+        "audio_url": { "url": "https://example.com/male-ref.wav" }
+      },
+      {
+        "type": "audio_url",
+        "role": "reference_audio",
+        "audio_url": { "url": "speaker://zh_female_tianmeitaozi_uranus_bigtts" }
+      }
+    ],
+    "output_format": "wav"
+  }'
+```
+
+### 2. Prompt writing best practices
+
+Choose one of three granularity levels:
+
+| Level | Best For | Structure |
+|---|---|---|
+| **Simple Description** | Short voiceovers, dry narration | `Subject + acoustic traits + constraints` (e.g., dry voice, no reverb, no BGM) |
+| **Sound Script** | Audiobooks, commercials, multi-speaker scenes | `Opening ambience + ordered dialogue/SFX/music + transitions + ending` |
+| **Timeline Script** | Exact timing & A/V sync | Inline `[start_s:end_s]` (e.g. `[1.9s:4.9s]`) or structured `[Speakers]` + `[Timeline]` blocks |
+
+**Key guidelines**:
+- **Character voice**: Specify age, gender, register, texture, emotion, and pace; avoid abstract words like "nice" or "premium". Enclose spoken dialogue strictly in quotation marks.
+- **Ambience & SFX**: Keep to **3–5 sound effects** per scene (1 continuous ambience + 2 action/Foley cues).
+- **BGM**: Always specify `low volume under voice / secondary to dialogue` for drama or ads. Pure instrumental generation and vocal singing in BGM are not supported.
+- **Official Prompt Skill**: Install Volcengine's `seed-audio-1-5-pe` skill to refine raw scripts into structured Seed Audio 1.5 prompts:
+  ```bash
+  npx --yes skills@latest add "https://arkdocs.tos-cn-beijing.volces.com/skills/" --skill seed-audio-1-5-pe --yes
+  ```
+
+### 3. Audio separation tips
+
+- **Chunk long audio**: Although up to 6 minutes is supported, splitting into **45–60 second** segments yields cleaner separation.
+- **Use audible traits only**: Describe speakers by gender, age, timbre, accent, or exact quoted lines — never visual traits (e.g., clothing or screen position).
+- **Define tracks positively**: Number each output track explicitly ("Track 1: ..., Track 2: ...") instead of only saying "remove BGM".
+- **Anchor complex speakers with quotes**: For 3+ speakers or similar voices, quote 1–3 distinctive lines (or all lines for long audio). Specify explicitly if a music track should keep singing vocals.
+- **Save cost with composite tracks**: Merge stems that do not need separate editing (e.g., "music and SFX combined") — a composite track is billed as a single output track.
+
+### 4. Input limits & operational notes
+
+| Item | Limit / Note |
+|---|---|
+| Text prompt | Up to 10,000 characters (truncated beyond limit) |
+| Reference audio (`reference_audio`) | ≤ 15 MB each, 2–30 s each, up to 6 clips (total ≤ 180 s) |
+| Audio to separate (`separate_audio`) | ≤ 90 MB, 2–360 s, 1 clip max |
+| Reference image (`reference_image`) | ≤ 10 MB, 1 image max, cannot combine with audio or video |
+| Reference / dubbing video | ≤ 200 MB via HTTP(S) URL, 4–360 s, 1 clip max (Base64 body limit: 128 MB) |
+| A/V sync warning | Do **not** set `audio_config.speech_rate` when requesting `include: ["video_url"]` |
+| Upstream rate limit | Default Volcengine Ark sync quota: **120 RPM, max concurrency 5** per account |
+
+<Card
+  title="API Reference"
+  icon="code"
+  href="/api-reference/model-api/bytedance/seed-audio-1-5"
+>
+  View the interactive API playground.
+</Card>

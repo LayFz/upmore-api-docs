@@ -1,0 +1,207 @@
+openapi: 3.1.0
+info:
+  title: Seed Audio 1.5
+  description: 通过 Upmore API（火山方舟原生协议）调用字节跳动豆包 Seed Audio 1.5，支持文生音频、多模态参考生音频、音频分轨与 30 语种视频翻配。
+  version: 1.0.0
+servers:
+  - url: https://api.upmore.net
+security:
+  - bearerAuth: []
+paths:
+  /api/v3/contents/generations:
+    post:
+      operationId: createSeedAudioGeneration
+      summary: 音频生成 / 分轨 / 视频翻配
+      description: >
+        `doubao-seed-audio-1-5-261128` 同步接口，完全兼容火山方舟原生请求与响应格式。
+        通过 `content[].role` 区分四类互斥任务：文生音频（仅 `text`）、多模态参考生音频（`reference_audio` / `reference_image` / `reference_video`）、
+        音频分轨（`separate_audio`）和视频翻配（`dubbing_video`）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - model
+                - content
+              properties:
+                model:
+                  type: string
+                  enum:
+                    - doubao-seed-audio-1-5-261128
+                  description: 模型名称。
+                content:
+                  type: array
+                  minItems: 1
+                  description: >
+                    输入内容数组。非文本项必须显式指定 `role`：
+                    `reference_audio`、`reference_image`、`reference_video`、`separate_audio` 或 `dubbing_video`。
+                    同一次请求不能混用不同任务的 `role`。
+                  items:
+                    type: object
+                    required:
+                      - type
+                    properties:
+                      type:
+                        type: string
+                        enum: [text, audio_url, image_url, video_url]
+                      role:
+                        type: string
+                        enum: [reference_audio, reference_image, reference_video, separate_audio, dubbing_video]
+                      text:
+                        type: string
+                        maxLength: 10000
+                        description: 文本提示词（最多 10000 字符；视频翻配不支持传文本）。
+                      audio_url:
+                        type: object
+                        properties:
+                          url:
+                            type: string
+                            description: 支持公网 HTTP(S) URL、Base64 Data URI 或豆包精品音色 `speaker://<SPEAKER_ID>`。
+                      image_url:
+                        type: object
+                        properties:
+                          url:
+                            type: string
+                      video_url:
+                        type: object
+                        properties:
+                          url:
+                            type: string
+                output_format:
+                  type: string
+                  enum: [wav, mp3, pcm, ogg_opus]
+                  default: wav
+                  description: 输出音频格式。
+                audio_config:
+                  type: object
+                  description: 输出音频参数配置。
+                  properties:
+                    sample_rate:
+                      type: integer
+                      enum: [8000, 16000, 24000, 32000, 44100, 48000]
+                    speech_rate:
+                      type: integer
+                      minimum: -50
+                      maximum: 100
+                      description: 语速调整（不影响计费时长 `usage.duration_ms`）。
+                    loudness_rate:
+                      type: integer
+                      minimum: -50
+                      maximum: 100
+                    pitch_rate:
+                      type: integer
+                      minimum: -12
+                      maximum: 12
+                dubbing_config:
+                  type: object
+                  description: 视频翻配配置（仅 `dubbing_video` 任务支持）。
+                  properties:
+                    target_language:
+                      type: string
+                      description: 目标语种代码（支持 30 种语言，如 `en`、`zh`、`ja`、`es-ES`）。
+                    dialogue_enhancement:
+                      type: string
+                      enum: [off, low, medium, high]
+                      default: off
+                      description: 人声增强档位（无额外计费）。
+                    custom_subtitle:
+                      type: object
+                      description: 外部 SRT 字幕（与 `glossaries` 互斥）。
+                      properties:
+                        format:
+                          type: string
+                          enum: [srt]
+                        url:
+                          type: string
+                    glossaries:
+                      type: array
+                      maxItems: 20
+                      description: 术语词或热词列表（最多 20 对，与 `custom_subtitle` 互斥）。
+                      items:
+                        type: object
+                        required: [source]
+                        properties:
+                          source:
+                            type: string
+                          target:
+                            type: string
+                include:
+                  type: array
+                  description: 额外返回的免费附加产物。
+                  items:
+                    type: string
+                    enum:
+                      - video_url
+                      - subtitles.srt
+                      - subtitles.jsonl
+                      - subtitles_source.srt
+                      - subtitles_source.jsonl
+                watermark:
+                  type: boolean
+                  default: true
+      responses:
+        '200':
+          description: 请求成功。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  model:
+                    type: string
+                  output_format:
+                    type: string
+                  content:
+                    type: object
+                    properties:
+                      audios:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            url:
+                              type: string
+                              description: 音频下载地址（有效期 24 小时，最多下载 100 次）。
+                            type:
+                              type: string
+                              enum: [speaker, sfx, bgm, composite]
+                            description:
+                              type: string
+                      video_url:
+                        type: string
+                      subtitles:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            format:
+                              type: string
+                            url:
+                              type: string
+                      subtitles_source:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            format:
+                              type: string
+                            url:
+                              type: string
+                  usage:
+                    type: object
+                    properties:
+                      duration_ms:
+                        type: integer
+                        description: 模型原始输出的音频时长（毫秒），作为实际计费依据。
+                      final_duration_ms:
+                        type: integer
+                        description: 后处理后的最终音频时长（毫秒）。
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
